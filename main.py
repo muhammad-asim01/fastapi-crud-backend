@@ -1,9 +1,10 @@
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 
 from app.api.routers.auth import router as auth_router
 from app.api.routers.note import router as notes_router
 from app.config.database import Base, engine
 from app.config.migrations import ensure_notes_user_id_column
+from app.config.rate_limiter import get_limiter, limiter
 
 app = FastAPI(
     title="FastAPI Notes API",
@@ -14,9 +15,12 @@ app = FastAPI(
 Base.metadata.create_all(bind=engine)
 ensure_notes_user_id_column()
 
+get_limiter(app)
+
 
 @app.get("/")
-def read_root():
+@limiter.limit("5/minute")
+def read_root(request: Request):
     return {"Hello": "World"}
 
 

@@ -1,13 +1,17 @@
 from datetime import datetime
+import json
 from typing import Annotated, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from sqlalchemy.orm import Session
 
 from app.config.database import get_db
 from app.config.error_handler import handle_errors
 from app.config.is_authenticate import get_current_user_id
 from app.config.logger import logger
+from app.config.rate_limiter import limiter
+from app.constants.env import ENVS
+from app.core.redis import redis_client
 from app.database.note_modal import NoteModel
 from app.schemas.note import NoteCreate, NoteResponse, NoteUpdate
 
@@ -16,7 +20,9 @@ router = APIRouter(prefix="/notes", tags=["notes"])
 
 @router.post("/", response_model=NoteResponse, status_code=status.HTTP_201_CREATED)
 @handle_errors
+@limiter.limit(ENVS["RATE_LIMIT_REQUESTS"])
 async def create_note(
+    request: Request,
     note: NoteCreate,
     user_id: Annotated[int, Depends(get_current_user_id)],
     db: Session = Depends(get_db),
@@ -36,7 +42,9 @@ async def create_note(
 
 @router.get("/", response_model=list[NoteResponse], status_code=status.HTTP_200_OK)
 @handle_errors
+@limiter.limit(ENVS["RATE_LIMIT_REQUESTS"])
 async def get_all_notes(
+    request: Request,
     user_id: Annotated[int, Depends(get_current_user_id)],
     skip: int = Query(default=0, ge=0),
     limit: int = Query(default=10, ge=1, le=100),
@@ -58,6 +66,12 @@ async def get_all_notes(
         order,
         search,
     )
+
+    cache_key = f"notes:user_{user_id}:skip_{skip}:limit_{limit}:order_{order}:search_{search}"
+    cached= redis_client.get(cache_key)
+
+    if cached:
+        return json.loads(cached)
     query = db.query(NoteModel).filter(NoteModel.user_id == user_id)
     if search:
         query = query.filter(
@@ -76,7 +90,9 @@ async def get_all_notes(
 
 @router.get("/{id}", response_model=NoteResponse, status_code=status.HTTP_200_OK)
 @handle_errors
+@limiter.limit(ENVS["RATE_LIMIT_REQUESTS"])
 async def get_note_by_id(
+    request: Request,
     id: int,
     user_id: Annotated[int, Depends(get_current_user_id)],
     db: Session = Depends(get_db),
@@ -96,7 +112,9 @@ async def get_note_by_id(
 
 @router.put("/{id}", response_model=NoteResponse, status_code=status.HTTP_200_OK)
 @handle_errors
+@limiter.limit(ENVS["RATE_LIMIT_REQUESTS"])
 async def update_note_by_id(
+    request: Request,
     id: int,
     update_data: NoteUpdate,
     user_id: Annotated[int, Depends(get_current_user_id)],
@@ -129,7 +147,9 @@ async def update_note_by_id(
 
 @router.delete("/{id}", status_code=status.HTTP_204_NO_CONTENT)
 @handle_errors
+@limiter.limit(ENVS["RATE_LIMIT_REQUESTS"])
 async def delete_note_by_id(
+    request: Request,
     id: int,
     user_id: Annotated[int, Depends(get_current_user_id)],
     db: Session = Depends(get_db),

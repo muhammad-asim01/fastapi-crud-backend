@@ -6,6 +6,8 @@ from app.config.database import get_db
 from app.config.error_handler import handle_errors
 from app.config.is_authenticate import get_current_user_id
 from app.config.logger import logger
+from app.config.rate_limiter import limiter
+from app.constants.env import ENVS
 from app.database.auth_modal import UserModel
 from app.schemas.auth import (
     UserCreate,
@@ -30,7 +32,8 @@ router = APIRouter(prefix="/auth", tags=["auth"])
     status_code=status.HTTP_201_CREATED,
 )
 @handle_errors
-async def register(user: UserCreate, db: Session = Depends(get_db)):
+@limiter.limit(ENVS["RATE_LIMIT_REQUESTS"])
+async def register(request: Request, user: UserCreate, db: Session = Depends(get_db)):
     logger.info("Registering user: %s", user.email)
 
     existing_user = db.query(UserModel).filter(UserModel.email == user.email).first()
@@ -53,7 +56,12 @@ async def register(user: UserCreate, db: Session = Depends(get_db)):
 
 @router.post("/login", response_model=UserLoginResponse, status_code=status.HTTP_200_OK)
 @handle_errors
-async def login(credentials: UserLogin, db: Session = Depends(get_db)):
+@limiter.limit(ENVS["RATE_LIMIT_REQUESTS"])
+async def login(
+    request: Request,
+    credentials: UserLogin,
+    db: Session = Depends(get_db),
+):
     logger.info("Login attempt for user: %s", credentials.email)
 
     user = db.query(UserModel).filter(UserModel.email == credentials.email).first()
@@ -89,6 +97,7 @@ async def login(credentials: UserLogin, db: Session = Depends(get_db)):
     status_code=status.HTTP_200_OK,
 )
 @handle_errors
+@limiter.limit(ENVS["RATE_LIMIT_REQUESTS"])
 async def refresh_token(
     request: Request,
     user_id: Annotated[int, Depends(get_current_user_id)],
@@ -115,7 +124,9 @@ async def refresh_token(
 
 @router.post("/logout", status_code=status.HTTP_200_OK)
 @handle_errors
+@limiter.limit(ENVS["RATE_LIMIT_REQUESTS"])
 async def logout(
+    request: Request,
     user_id: Annotated[int, Depends(get_current_user_id)],
     db: Session = Depends(get_db),
 ):

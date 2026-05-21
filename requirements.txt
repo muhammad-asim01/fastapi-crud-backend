@@ -1,0 +1,9 @@
+fastapi
+uvicorn[standard]
+sqlalchemy
+psycopg2-binary
+python-dotenv
+pwdlib[argon2]
+pyjwt
+redis>=5.0
+slowapi>=0.1.9
