@@ -1,0 +1,73 @@
+from fastapi import APIRouter, Depends, HTTPException, status
+from sqlalchemy.orm import Session
+
+from app.config.database import get_db
+from app.config.error_handler import handle_errors
+from app.config.logger import logger
+from app.database.auth_modal import UserModel
+from app.schemas.auth import UserCreate, UserLogin, UserResponse
+from app.core.security import (
+    generate_refresh_token,
+    generate_token,
+    hash_password,
+    verify_password,
+)
+
+router = APIRouter(prefix="/auth", tags=["auth"])
+
+INVALID_CREDENTIALS = "Invalid email or password"
+
+
+def _build_user_response(user: UserModel) -> UserResponse:
+    user_id = int(user.id)
+    return UserResponse(
+        id=user_id,
+        username=user.username,
+        email=user.email,
+        access_token=generate_token(user_id),
+        refresh_token=generate_refresh_token(user_id),
+        created_at=user.created_at,
+        updated_at=user.updated_at,
+    )
+
+
+@router.post(
+    "/register", response_model=UserResponse, status_code=status.HTTP_201_CREATED
+)
+@handle_errors
+async def register(user: UserCreate, db: Session = Depends(get_db)):
+    logger.info("Registering user: %s", user.email)
+
+    existing_user = db.query(UserModel).filter(UserModel.email == user.email).first()
+    if existing_user:
+        logger.error("User already exists: %s", user.email)
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail="User already exists"
+        )
+
+    new_user = UserModel(
+        username=user.username,
+        email=user.email,
+        password=hash_password(user.password),
+    )
+    db.add(new_user)
+    db.commit()
+    db.refresh(new_user)
+    return _build_user_response(new_user)
+
+
+@router.post("/login", response_model=UserResponse, status_code=status.HTTP_200_OK)
+@handle_errors
+async def login(credentials: UserLogin, db: Session = Depends(get_db)):
+    logger.info("Login attempt for user: %s", credentials.email)
+
+    user = db.query(UserModel).filter(UserModel.email == credentials.email).first()
+    if not user or not verify_password(credentials.password, user.password):
+        logger.warning("Login failed for: %s", credentials.email)
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail=INVALID_CREDENTIALS,
+        )
+
+    logger.info("User %s authenticated successfully", credentials.email)
+    return _build_user_response(user)
