@@ -14,7 +14,7 @@ class UserLogin(BaseModel):
     password: str = Field(min_length=8, max_length=100)
 
 
-class UserResponse(BaseModel):
+class UserLoginResponse(BaseModel):
     id: int
     username: str
     email: str
@@ -22,3 +22,12 @@ class UserResponse(BaseModel):
     updated_at: datetime
     access_token: str
     refresh_token: str
+
+
+class UserRefreshTokenResponse(BaseModel):
+    access_token: str
+    refresh_token: str
+
+
+class UserRegisterResponse(BaseModel):
+    pass

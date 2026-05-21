@@ -1,11 +1,19 @@
-from fastapi import APIRouter, Depends, HTTPException, status
+from typing import Annotated
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from sqlalchemy.orm import Session
 
 from app.config.database import get_db
 from app.config.error_handler import handle_errors
+from app.config.is_authenticate import get_current_user_id
 from app.config.logger import logger
 from app.database.auth_modal import UserModel
-from app.schemas.auth import UserCreate, UserLogin, UserResponse
+from app.schemas.auth import (
+    UserCreate,
+    UserLogin,
+    UserLoginResponse,
+    UserRefreshTokenResponse,
+    UserRegisterResponse,
+)
 from app.core.security import (
     generate_refresh_token,
     generate_token,
@@ -15,24 +23,11 @@ from app.core.security import (
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
-INVALID_CREDENTIALS = "Invalid email or password"
-
-
-def _build_user_response(user: UserModel) -> UserResponse:
-    user_id = int(user.id)
-    return UserResponse(
-        id=user_id,
-        username=user.username,
-        email=user.email,
-        access_token=generate_token(user_id),
-        refresh_token=generate_refresh_token(user_id),
-        created_at=user.created_at,
-        updated_at=user.updated_at,
-    )
-
 
 @router.post(
-    "/register", response_model=UserResponse, status_code=status.HTTP_201_CREATED
+    "/register",
+    response_model=UserRegisterResponse,
+    status_code=status.HTTP_201_CREATED,
 )
 @handle_errors
 async def register(user: UserCreate, db: Session = Depends(get_db)):
@@ -53,10 +48,10 @@ async def register(user: UserCreate, db: Session = Depends(get_db)):
     db.add(new_user)
     db.commit()
     db.refresh(new_user)
-    return _build_user_response(new_user)
+    return new_user
 
 
-@router.post("/login", response_model=UserResponse, status_code=status.HTTP_200_OK)
+@router.post("/login", response_model=UserLoginResponse, status_code=status.HTTP_200_OK)
 @handle_errors
 async def login(credentials: UserLogin, db: Session = Depends(get_db)):
     logger.info("Login attempt for user: %s", credentials.email)
@@ -66,8 +61,75 @@ async def login(credentials: UserLogin, db: Session = Depends(get_db)):
         logger.warning("Login failed for: %s", credentials.email)
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail=INVALID_CREDENTIALS,
+            detail="Invalid email or password",
         )
 
-    logger.info("User %s authenticated successfully", credentials.email)
-    return _build_user_response(user)
+    new_access_token = generate_token(user.id)
+    new_refresh_token = generate_refresh_token(user.id)
+
+    user.access_token = new_access_token
+    user.refresh_token = new_refresh_token
+    db.commit()
+    db.refresh(user)
+
+    return UserLoginResponse(
+        id=user.id,
+        username=user.username,
+        email=user.email,
+        access_token=new_access_token,
+        refresh_token=new_refresh_token,
+        created_at=user.created_at,
+        updated_at=user.updated_at,
+    )
+
+
+@router.post(
+    "/refresh-token",
+    response_model=UserRefreshTokenResponse,
+    status_code=status.HTTP_200_OK,
+)
+@handle_errors
+async def refresh_token(
+    request: Request,
+    user_id: Annotated[int, Depends(get_current_user_id)],
+    db: Session = Depends(get_db),
+):
+    logger.info("Refreshing token for user_id=%s", user_id)
+    user = db.query(UserModel).filter(UserModel.id == user_id).first()
+    if not user:
+        logger.error("User not found: %s", user_id)
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="User not found",
+        )
+
+    new_access_token = generate_token(user.id)
+    user.access_token = new_access_token
+    db.commit()
+    db.refresh(user)
+    return UserRefreshTokenResponse(
+        access_token=new_access_token,
+        refresh_token=user.refresh_token,
+    )
+
+
+@router.post("/logout", status_code=status.HTTP_200_OK)
+@handle_errors
+async def logout(
+    user_id: Annotated[int, Depends(get_current_user_id)],
+    db: Session = Depends(get_db),
+):
+    logger.info("Logging out user_id=%s", user_id)
+    user = db.query(UserModel).filter(UserModel.id == user_id).first()
+    if not user:
+        logger.error("User not found: %s", user_id)
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="User not found",
+        )
+
+    user.access_token = None
+    user.refresh_token = None
+    db.commit()
+    db.refresh(user)
+    return Response(status_code=status.HTTP_200_OK)
