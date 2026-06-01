@@ -17,8 +17,7 @@ def setup_logger(name: str = "notes_api") -> logging.Logger:
 
         # Scannable terminal layout
         log_format = logging.Formatter(
-            fmt="%(asctime)s | %(levelname)-8s | %(filename)s:%(lineno)d - %(message)s | Time taken: %(time_taken)s seconds",
-            datefmt="%H:%M:%S",
+            fmt="%(asctime)s | %(levelname)-8s | %(filename)s:%(lineno)d - %(message)s"
         )
 
         # Console Handler only (Outputs directly to the running terminal)

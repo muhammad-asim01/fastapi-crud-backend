@@ -1,4 +1,5 @@
 from datetime import datetime
+
 import json
 from typing import Annotated, Optional
 
@@ -11,7 +12,7 @@ from app.config.is_authenticate import get_current_user_id
 from app.config.logger import logger
 from app.config.rate_limiter import limiter
 from app.constants.env import ENVS
-from app.core.redis import redis_client
+from app.core.redis import clear_cache, create_cache, get_cache, redis_client
 from app.database.note_modal import NoteModel
 from app.schemas.note import NoteCreate, NoteResponse, NoteUpdate
 
@@ -23,6 +24,7 @@ router = APIRouter(prefix="/notes", tags=["notes"])
 @limiter.limit(ENVS["RATE_LIMIT_REQUESTS"])
 async def create_note(
     request: Request,
+    response: Response,
     note: NoteCreate,
     user_id: Annotated[int, Depends(get_current_user_id)],
     db: Session = Depends(get_db),
@@ -37,6 +39,7 @@ async def create_note(
     db.add(new_note)
     db.commit()
     db.refresh(new_note)
+    await clear_cache(cache_pattern=f"notes:user_{user_id}:*")
     return new_note
 
 
@@ -45,6 +48,7 @@ async def create_note(
 @limiter.limit(ENVS["RATE_LIMIT_REQUESTS"])
 async def get_all_notes(
     request: Request,
+    response: Response,
     user_id: Annotated[int, Depends(get_current_user_id)],
     skip: int = Query(default=0, ge=0),
     limit: int = Query(default=10, ge=1, le=100),
@@ -68,10 +72,12 @@ async def get_all_notes(
     )
 
     cache_key = f"notes:user_{user_id}:skip_{skip}:limit_{limit}:order_{order}:search_{search}"
-    cached= redis_client.get(cache_key)
+    cached= await get_cache(cache_key)
 
     if cached:
-        return json.loads(cached)
+        logger.info(f"Returning cached notes with cache key: {cache_key}")
+        response.headers["X-Cache"] = "HIT"
+        return cached
     query = db.query(NoteModel).filter(NoteModel.user_id == user_id)
     if search:
         query = query.filter(
@@ -85,6 +91,10 @@ async def get_all_notes(
 
     paginated_notes = query.offset(skip).limit(limit).all()
     logger.info("Returning %s notes", len(paginated_notes))
+
+    # Translate model rows to list dict format
+    serialized = [NoteResponse.model_validate(n).model_dump(mode="json") for n in paginated_notes]
+    await create_cache(cache_key, serialized)
     return paginated_notes
 
 
@@ -107,6 +117,8 @@ async def get_note_by_id(
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="Note not found"
         )
+
+   
     return note
 
 
@@ -141,6 +153,7 @@ async def update_note_by_id(
     note_to_update.updated_at = datetime.now()
 
     db.commit()
+    await clear_cache(cache_pattern=f"notes:user_{user_id}:*")
     db.refresh(note_to_update)
     return note_to_update
 
@@ -166,4 +179,5 @@ async def delete_note_by_id(
         )
     db.delete(note_to_delete)
     db.commit()
+    await clear_cache(cache_pattern=f"notes:user_{user_id}:*")
     return Response(status_code=status.HTTP_204_NO_CONTENT)
