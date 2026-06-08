@@ -1,0 +1,16 @@
+# Web Framework & Server
+fastapi[standard]>=0.115.0
+
+# Configuration & Environments
+pydantic-settings>=2.2.0
+
+# Database Layer (Async SQLModel)
+sqlmodel>=0.0.22
+aiosqlite>=0.20.0
+alembic>=1.13.0
+
+# AI Integration
+groq>=1.2.0
+
+# Utilities & Structured Logging
+loguru>=0.7.2
